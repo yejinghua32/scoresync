@@ -4,6 +4,7 @@ import com.scoresync.domain.*;
 import org.springframework.stereotype.Service;
 
 import javax.imageio.ImageIO;
+import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -83,6 +84,8 @@ public class RenderPlanService {
             segments.add(new RenderPlan.Segment(cursor, probe.durationMs(), png));
         }
 
+        padToUniformWidth(segments);
+
         return new RenderPlan(project, video, project.scoreboardTemplate(), segments, probe, workDir);
     }
 
@@ -137,6 +140,54 @@ public class RenderPlanService {
         ScoreboardSnapshot snapshot = snapshotService.at(
                 project, cues, timeMs, probe.width(), probe.height());
         BufferedImage image = renderer.render(snapshot);
+        writePng(image, png);
+    }
+
+    /**
+     * 把所有分段图片补到同一画布宽度。
+     * 比分牌宽度随可见局数变化（可见局数越多越宽），宽度变化会让 FFmpeg 的 overlay
+     * 重建滤镜图，重建期间输出帧会丢掉比分牌。统一宽度后时间轴全程只有一种分辨率。
+     * 比分牌内容左对齐，右侧补全透明像素不改变显示效果。
+     */
+    private void padToUniformWidth(List<RenderPlan.Segment> segments) {
+        if (segments.size() < 2) {
+            return;
+        }
+        List<BufferedImage> images = new ArrayList<>(segments.size());
+        int width = 0;
+        int height = 0;
+        for (RenderPlan.Segment segment : segments) {
+            BufferedImage image = readPng(segment.pngPath());
+            images.add(image);
+            width = Math.max(width, image.getWidth());
+            height = Math.max(height, image.getHeight());
+        }
+        for (int i = 0; i < segments.size(); i++) {
+            BufferedImage image = images.get(i);
+            if (image.getWidth() == width && image.getHeight() == height) {
+                continue;
+            }
+            BufferedImage canvas = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+            Graphics2D graphics = canvas.createGraphics();
+            graphics.drawImage(image, 0, 0, null);
+            graphics.dispose();
+            writePng(canvas, segments.get(i).pngPath());
+        }
+    }
+
+    private BufferedImage readPng(Path png) {
+        try {
+            BufferedImage image = ImageIO.read(png.toFile());
+            if (image == null) {
+                throw new IllegalStateException("无法读取分段图片: " + png);
+            }
+            return image;
+        } catch (IOException e) {
+            throw new IllegalStateException("无法读取分段图片: " + png, e);
+        }
+    }
+
+    private void writePng(BufferedImage image, Path png) {
         try {
             ImageIO.write(image, "png", png.toFile());
         } catch (IOException e) {

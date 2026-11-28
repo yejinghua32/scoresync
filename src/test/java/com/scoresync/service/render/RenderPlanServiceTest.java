@@ -102,6 +102,29 @@ class RenderPlanServiceTest {
     }
 
     @Test
+    void padsSegmentPngsToUniformWidth() throws Exception {
+        RenderPlan plan = service.create(project(), video(), List.of(
+                new ScoreboardCue(0, 0, 1, 0, 0, 0, 0, false,
+                        List.of(new SetScore(1, 0, 0))),
+                new ScoreboardCue(1_000, 1, 1, 11, 5, 0, 0, false,
+                        List.of(new SetScore(1, 11, 5)), PlayerSide.A),
+                new ScoreboardCue(2_000, 2, 2, 0, 0, 1, 0, false,
+                        List.of(new SetScore(1, 11, 5), new SetScore(2, 0, 0)), PlayerSide.A)
+        ), probe(), tempDir);
+
+        int oneSetWidth = RenderDimensions.barWidth(probe().width(), 1);
+        int twoSetWidth = RenderDimensions.barWidth(probe().width(), 2);
+        assertThat(oneSetWidth).isNotEqualTo(twoSetWidth);
+        assertThat(plan.segments()).hasSize(2);
+
+        // 可见局数从 1 增到 2 时图片本来会变宽；统一画布后所有分段宽度一致
+        for (RenderPlan.Segment segment : plan.segments()) {
+            BufferedImage image = ImageIO.read(segment.pngPath().toFile());
+            assertThat(image.getWidth()).isEqualTo(twoSetWidth);
+        }
+    }
+
+    @Test
     void writesNoPngWhenThereIsNoScoreEvent() {
         service.create(project(), video(), List.of(
                 new ScoreboardCue(0, 0, 1, 0, 0, 0, 0, false)

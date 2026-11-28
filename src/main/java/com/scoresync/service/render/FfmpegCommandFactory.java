@@ -28,6 +28,7 @@ public class FfmpegCommandFactory {
 
     private static final String TIMELINE_FILE = "scoreboard-timeline.txt";
     private static final String BLANK_PNG = "scoreboard-blank.png";
+    private static final String DEFAULT_FRAME_RATE = "30";
 
     private final AppProperties appProperties;
 
@@ -60,7 +61,8 @@ public class FfmpegCommandFactory {
         if (!segments.isEmpty()) {
             writeTimeline(timelineFile, workDir.resolve(BLANK_PNG), segments, probe.durationMs());
         }
-        writeFilterScript(filterScript, !segments.isEmpty(), overlayX, overlayY);
+        writeFilterScript(filterScript, !segments.isEmpty(), overlayX, overlayY,
+                probe.frameRate());
 
         List<String> args = new ArrayList<>();
         args.add(appProperties.getRender().getFfmpegPath());
@@ -121,18 +123,36 @@ public class FfmpegCommandFactory {
 
     /**
      * 生成FFmpeg滤镜脚本
-     * 单路比分牌时间轴与主视频做一次 overlay；没有分段时不叠加比分牌，
+     * 单路比分牌时间轴先补齐成恒定帧率，再与主视频做一次 overlay；没有分段时不叠加比分牌，
      * 但仍输出 [scoreboard] 标签保持输出映射不变
      */
     private void writeFilterScript(Path filterScript, boolean hasSegments,
-                                   int overlayX, int overlayY) {
+                                   int overlayX, int overlayY, String frameRate) {
         String content;
         if (hasSegments) {
-            content = "[0:v][1:v]overlay=x=" + overlayX + ":y=" + overlayY + "[scoreboard]\n";
+            // concat 时间轴里的图片帧只有 image2 默认的 1/25 秒时长，
+            // overlay 在较大的时间空隙里会没有可用的比分牌帧，导致部分时段不显示。
+            // fps 把稀疏时间轴补成恒定帧率，比分牌才能连续覆盖整段时间。
+            content = "[1:v]fps=" + filterFrameRate(frameRate) + ":start_time=0[bar];"
+                    + "[0:v][bar]overlay=x=" + overlayX + ":y=" + overlayY + "[scoreboard]\n";
         } else {
             content = "[0:v]null[scoreboard]\n";
         }
         writeTextFile(filterScript, content);
+    }
+
+    /**
+     * ffprobe 的帧率字段可能为空或 0/0，此时退回 30fps
+     */
+    private String filterFrameRate(String frameRate) {
+        if (frameRate == null) {
+            return DEFAULT_FRAME_RATE;
+        }
+        String value = frameRate.trim();
+        if (value.isEmpty() || value.startsWith("0/") || "N/A".equalsIgnoreCase(value)) {
+            return DEFAULT_FRAME_RATE;
+        }
+        return value;
     }
 
     /**

@@ -106,7 +106,8 @@ class FfmpegCommandFactoryTest {
         FfmpegCommand command = factory.create(plan, workDir);
         String filterContent = Files.readString(command.filterScript());
 
-        assertThat(filterContent).isEqualTo("[0:v][1:v]overlay=x=48:y=924[scoreboard]\n");
+        assertThat(filterContent).isEqualTo(
+                "[1:v]fps=30000/1001:start_time=0[bar];[0:v][bar]overlay=x=48:y=924[scoreboard]\n");
         assertThat(filterContent).doesNotContain("enable=");
         assertThat(filterContent).contains("[scoreboard]");
     }
