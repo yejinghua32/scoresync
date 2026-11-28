@@ -14,6 +14,8 @@ import com.scoresync.support.MediaUnavailableException;
 import com.scoresync.support.VideoInUseException;
 import com.scoresync.web.dto.PageRequest;
 import com.scoresync.web.dto.PageResponse;
+import com.scoresync.web.dto.VideoSortDirection;
+import com.scoresync.web.dto.VideoSortField;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -137,18 +139,21 @@ public class VideoLibraryService {
 
     /**
      * 分页列出视频资产
-     * 可按文件名过滤，按登记顺序倒序
+     * 可按文件名过滤并选择白名单排序
      *
-     * @param page   页码，从 0 开始
-     * @param size   每页数量
-     * @param search 文件名关键字，为空时不过滤
+     * @param page      页码，从 0 开始
+     * @param size      每页数量
+     * @param search    文件名关键字，为空时不过滤
+     * @param sortField 排序字段，为 null 时按登记顺序倒序
+     * @param direction 排序方向
      */
-    public PageResponse<VideoAsset> listAssetsPage(int page, int size, String search) {
+    public PageResponse<VideoAsset> listAssetsPage(int page, int size, String search,
+                                                   VideoSortField sortField, VideoSortDirection direction) {
         PageRequest request = new PageRequest(page, size);
         int total = assetRepo.count(search);
         int totalPages = request.totalPages(total);
         int currentPage = request.page() >= totalPages && totalPages > 0 ? totalPages - 1 : request.page();
-        List<VideoAsset> items = assetRepo.findPage(currentPage * request.size(), request.size(), search);
+        List<VideoAsset> items = assetRepo.findPage(currentPage * request.size(), request.size(), search, sortField, direction);
         return new PageResponse<>(items, currentPage, request.size(), total, totalPages);
     }
 

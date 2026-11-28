@@ -239,6 +239,48 @@ class ProjectApiIntegrationTest {
     }
 
     @Test
+    void listVideos_shouldSortBeforePaginationAndRejectInvalidSortParameters() throws Exception {
+        VideoSource alpha = sources.insert("/alpha/videos");
+        VideoSource beta = sources.insert("/beta/videos");
+        assets.insert(alpha.id(), "/alpha/videos/a.mp4", "a.mp4", 1024L, 1000L, VideoOriginType.SCANNED);
+        assets.insert(beta.id(), "/beta/videos/b.mp4", "b.mp4", 2048L, 3000L, VideoOriginType.SCANNED);
+        assets.insert(beta.id(), "/beta/videos/c.mp4", "c.mp4", 3072L, 2000L, VideoOriginType.SCANNED);
+        assets.insert(null, "/local/d.mp4", "d.mp4", 4096L, 4000L, VideoOriginType.PICKED);
+
+        mockMvc.perform(get("/api/videos").param("sortBy", "fileName").param("sortDir", "asc").param("size", "2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].displayName").value("a.mp4"))
+                .andExpect(jsonPath("$.items[1].displayName").value("b.mp4"))
+                .andExpect(jsonPath("$.total").value(4));
+
+        mockMvc.perform(get("/api/videos").param("page", "1").param("size", "2").param("sortBy", "fileName").param("sortDir", "asc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].displayName").value("c.mp4"))
+                .andExpect(jsonPath("$.items[1].displayName").value("d.mp4"));
+
+        mockMvc.perform(get("/api/videos").param("sortBy", "modifiedAt").param("sortDir", "desc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].displayName").value("d.mp4"))
+                .andExpect(jsonPath("$.items[1].displayName").value("b.mp4"));
+
+        mockMvc.perform(get("/api/videos").param("sortBy", "source").param("sortDir", "asc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].displayName").value("c.mp4"))
+                .andExpect(jsonPath("$.items[1].displayName").value("b.mp4"));
+
+        mockMvc.perform(get("/api/videos"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].displayName").value("d.mp4"));
+
+        mockMvc.perform(get("/api/videos").param("sortBy", "unknown"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("DOMAIN_VALIDATION"));
+        mockMvc.perform(get("/api/videos").param("sortDir", "sideways"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("DOMAIN_VALIDATION"));
+    }
+
+    @Test
     void listProjects_shouldFilterBySearch() throws Exception {
         VideoSource source = sources.insert("/videos");
         long videoId = assets.insert(source.id(), "/videos/test.mp4", "测试视频", 1024L, System.currentTimeMillis(), VideoOriginType.SCANNED);

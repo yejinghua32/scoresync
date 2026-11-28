@@ -8,6 +8,8 @@ package com.scoresync.repository;
 import com.scoresync.domain.VideoAsset;
 import com.scoresync.domain.VideoOriginType;
 import com.scoresync.support.DomainNotFoundException;
+import com.scoresync.web.dto.VideoSortDirection;
+import com.scoresync.web.dto.VideoSortField;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -75,19 +77,54 @@ public class VideoAssetRepository {
 
     /**
      * 分页查询视频资产
-     * 按登记顺序倒序（主键自增，与扫描登记顺序一致），可按文件名过滤
+     * 可按文件名过滤并选择白名单排序，未指定排序时按登记顺序倒序
      *
-     * @param offset 起始偏移
-     * @param limit  返回数量上限
-     * @param search 文件名关键字，为空时不过滤
+     * @param offset    起始偏移
+     * @param limit     返回数量上限
+     * @param search    文件名关键字，为空时不过滤
+     * @param sortField 排序字段，为 null 时按 id 倒序
+     * @param direction 排序方向，为 null 时按降序
      */
-    public List<VideoAsset> findPage(int offset, int limit, String search) {
-        if (search == null || search.isBlank()) {
-            return jdbc.query("SELECT * FROM video_asset ORDER BY id DESC LIMIT ? OFFSET ?",
-                    ROW_MAPPER, limit, offset);
+    public List<VideoAsset> findPage(int offset, int limit, String search,
+                                     VideoSortField sortField, VideoSortDirection direction) {
+        boolean hasSearch = search != null && !search.isBlank();
+        String where = hasSearch ? " WHERE display_name LIKE ?" : "";
+        String orderBy = orderBy(sortField, direction);
+        String join = sortField == VideoSortField.SOURCE
+                ? " LEFT JOIN video_source vs ON va.source_id = vs.id"
+                : "";
+        String selectSql = "SELECT va.* FROM video_asset va";
+        if (sortField == VideoSortField.SOURCE) {
+            String normalized = "REPLACE(COALESCE(vs.root_path, ''), '\\', '/')";
+            String lastSeparator = "LENGTH(" + normalized + ") - LENGTH(REPLACE(" + normalized + ", '/', ''))";
+            String lastSegment = "SUBSTR(" + normalized + ", " + lastSeparator + " + 1)";
+            selectSql = "SELECT va.*, CASE WHEN va.source_id IS NULL THEN 0 ELSE 1 END AS source_group, "
+                    + "CASE WHEN va.source_id IS NULL THEN '本地' ELSE " + lastSegment + " END AS source_name "
+                    + "FROM video_asset va";
         }
-        return jdbc.query("SELECT * FROM video_asset WHERE display_name LIKE ? ORDER BY id DESC LIMIT ? OFFSET ?",
-                ROW_MAPPER, "%" + search.trim() + "%", limit, offset);
+        String sql = selectSql + join + where + orderBy + " LIMIT ? OFFSET ?";
+        if (!hasSearch) {
+            return jdbc.query(sql, ROW_MAPPER, limit, offset);
+        }
+        return jdbc.query(sql, ROW_MAPPER, "%" + search.trim() + "%", limit, offset);
+    }
+
+    private String orderBy(VideoSortField sortField, VideoSortDirection direction) {
+        if (sortField == null) {
+            return " ORDER BY va.id DESC";
+        }
+        String sqlDirection = direction == VideoSortDirection.ASC ? " ASC" : " DESC";
+        String column = switch (sortField) {
+            case FILE_NAME -> "va.display_name COLLATE NOCASE";
+            case SOURCE -> "source_name COLLATE NOCASE";
+            case MODIFIED_AT -> "va.modified_at";
+        };
+        StringBuilder sql = new StringBuilder(" ORDER BY ");
+        if (sortField == VideoSortField.SOURCE) {
+            sql.append("source_group DESC, ");
+        }
+        sql.append(column).append(sqlDirection).append(", va.id DESC");
+        return sql.toString();
     }
 
     /**

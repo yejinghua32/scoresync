@@ -103,4 +103,18 @@ class StaticPageIntegrationTest {
                 .andExpect(content().string(containsString("String(hours).padStart(2, '0')")))
                 .andExpect(content().string(containsString("String(remainderSeconds).padStart(2, '0')")));
     }
+
+    @Test
+    void videoLibraryPageExposesSortableHeadersAndClientLogic() throws Exception {
+        mockMvc.perform(get("/index.html"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("data-video-sort=\"fileName\"")))
+                .andExpect(content().string(containsString("data-video-sort=\"source\"")))
+                .andExpect(content().string(containsString("data-video-sort=\"modifiedAt\"")));
+        mockMvc.perform(get("/js/app.js"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("function toggleVideoSort(field)")))
+                .andExpect(content().string(containsString("params.set('sortBy', videoSort.field)")))
+                .andExpect(content().string(containsString("params.set('sortDir', videoSort.direction)")));
+    }
 }

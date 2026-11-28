@@ -161,6 +161,29 @@ button.danger:hover {
     border-bottom: 1px solid var(--border);
 }
 
+.video-table th .sort-header {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-weight: inherit;
+    cursor: pointer;
+}
+
+.video-table th .sort-header:hover,
+.video-table th .sort-header.sorted {
+    color: var(--text);
+}
+
+.video-table th .sort-indicator {
+    font-size: 0.7rem;
+    min-width: 0.75rem;
+}
+
 .video-table td {
     padding: 0.5rem;
     border-bottom: 1px solid var(--border);

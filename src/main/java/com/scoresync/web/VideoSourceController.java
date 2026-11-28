@@ -10,8 +10,11 @@ import com.scoresync.domain.VideoBulkDeleteResult;
 import com.scoresync.domain.VideoSource;
 import com.scoresync.service.NativeFilePickerService;
 import com.scoresync.service.VideoLibraryService;
+import com.scoresync.support.DomainValidationException;
 import com.scoresync.web.dto.CreateVideoSourceRequest;
 import com.scoresync.web.dto.PageResponse;
+import com.scoresync.web.dto.VideoSortDirection;
+import com.scoresync.web.dto.VideoSortField;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -60,13 +63,32 @@ public class VideoSourceController {
 
     /**
      * 获取已登记的视频文件
-     * 支持分页与按文件名搜索
+     * 支持分页、按文件名搜索和按文件名/来源/修改时间排序
      */
     @GetMapping("/videos")
     public PageResponse<VideoAsset> listAssets(@RequestParam(defaultValue = "0") int page,
                                             @RequestParam(defaultValue = "10") int size,
-                                            @RequestParam(required = false) String search) {
-        return videoLibraryService.listAssetsPage(page, size, search);
+                                            @RequestParam(required = false) String search,
+                                            @RequestParam(required = false) String sortBy,
+                                            @RequestParam(required = false) String sortDir) {
+        VideoSortField sortField = null;
+        if (sortBy != null && !sortBy.isBlank()) {
+            sortField = VideoSortField.fromRequest(sortBy.trim());
+            if (sortField == null) {
+                throw new DomainValidationException("排序字段不合法");
+            }
+        }
+        VideoSortDirection direction = VideoSortDirection.ASC;
+        if (sortDir != null && !sortDir.isBlank()) {
+            direction = VideoSortDirection.fromRequest(sortDir.trim());
+            if (direction == null) {
+                throw new DomainValidationException("排序方向不合法");
+            }
+        }
+        if (sortField == null && (sortDir != null && !sortDir.isBlank())) {
+            sortField = VideoSortField.FILE_NAME;
+        }
+        return videoLibraryService.listAssetsPage(page, size, search, sortField, direction);
     }
 
     /**

@@ -1,6 +1,8 @@
 package com.scoresync.repository;
 
 import com.scoresync.domain.*;
+import com.scoresync.web.dto.VideoSortDirection;
+import com.scoresync.web.dto.VideoSortField;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -102,5 +104,34 @@ class RepositoryIntegrationTest {
         assertThat(lastPartial.get(0).id()).isEqualTo(firstId);
 
         assertThat(projects.findAll(10, 2)).isEmpty();
+    }
+
+    @Test
+    void findVideoPage_sortsAllRowsBeforePaging() {
+        VideoSource alpha = sources.insert("/alpha/videos");
+        VideoSource beta = sources.insert("/beta/videos");
+        long a = assets.insert(alpha.id(), "/alpha/videos/a.mp4", "a.mp4", 1024L, 1000L, VideoOriginType.SCANNED);
+        long b = assets.insert(beta.id(), "/beta/videos/b.mp4", "b.mp4", 2048L, 3000L, VideoOriginType.SCANNED);
+        long c = assets.insert(beta.id(), "/beta/videos/c.mp4", "c.mp4", 3072L, 2000L, VideoOriginType.SCANNED);
+        long local = assets.insert(null, "/local/d.mp4", "d.mp4", 4096L, 4000L, VideoOriginType.PICKED);
+
+        assertThat(assets.findPage(0, 3, "", null, null))
+                .extracting(VideoAsset::id)
+                .containsExactly(local, c, b);
+        assertThat(assets.findPage(0, 2, "", VideoSortField.FILE_NAME, VideoSortDirection.ASC))
+                .extracting(VideoAsset::displayName)
+                .containsExactly("a.mp4", "b.mp4");
+        assertThat(assets.findPage(2, 2, "", VideoSortField.FILE_NAME, VideoSortDirection.ASC))
+                .extracting(VideoAsset::displayName)
+                .containsExactly("c.mp4", "d.mp4");
+        assertThat(assets.findPage(0, 4, "", VideoSortField.SOURCE, VideoSortDirection.ASC))
+                .extracting(VideoAsset::id)
+                .containsExactly(c, b, a, local);
+        assertThat(assets.findPage(0, 4, "", VideoSortField.MODIFIED_AT, VideoSortDirection.DESC))
+                .extracting(VideoAsset::id)
+                .containsExactly(local, b, c, a);
+        assertThat(assets.findPage(0, 4, "mp4", VideoSortField.FILE_NAME, VideoSortDirection.DESC))
+                .extracting(VideoAsset::displayName)
+                .containsExactly("d.mp4", "c.mp4", "b.mp4", "a.mp4");
     }
 }

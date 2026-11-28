@@ -4,6 +4,40 @@ let sources = [];
 let assets = [];
 let projectPage = {page: 0, size: 10, total: 0, totalPages: 0, items: []};
 let videoPage = {page: 0, size: 10, total: 0, totalPages: 0};
+let videoSort = null;
+
+/**
+ * 点击视频列表表头时切换排序字段和方向
+ */
+function toggleVideoSort(field) {
+    if (videoSort && videoSort.field === field) {
+        videoSort.direction = videoSort.direction === 'asc' ? 'desc' : 'asc';
+    } else {
+        videoSort = {field, direction: 'asc'};
+    }
+    videoPage.page = 0;
+    loadVideos().then(renderVideos);
+}
+
+/**
+ * 更新表头的排序状态显示
+ */
+function renderVideoSortHeaders() {
+    document.querySelectorAll('[data-video-sort]').forEach(button => {
+        const active = videoSort && button.dataset.videoSort === videoSort.field;
+        button.classList.toggle('sorted', Boolean(active));
+        button.setAttribute('aria-sort', active ? (videoSort.direction === 'asc' ? 'ascending' : 'descending') : 'none');
+        const indicator = button.querySelector('.sort-indicator');
+        if (indicator) {
+            indicator.textContent = active ? (videoSort.direction === 'asc' ? '▲' : '▼') : '';
+        }
+    });
+}
+
+document.querySelectorAll('[data-video-sort]').forEach(button => {
+    button.addEventListener('click', () => toggleVideoSort(button.dataset.videoSort));
+});
+
 let clipProjectPage = {page: 0, size: 10, total: 0, totalPages: 0};
 let teamMembers = [];
 let templates = [];
@@ -596,6 +630,10 @@ async function loadVideos() {
         if (search) {
             params.set('search', search);
         }
+        if (videoSort) {
+            params.set('sortBy', videoSort.field);
+            params.set('sortDir', videoSort.direction);
+        }
         const data = await api(`/api/videos?${params}`);
         assets = data.items || [];
         videoPage = {page: data.page, size: data.size, total: data.total, totalPages: data.totalPages};
@@ -715,6 +753,7 @@ window.deleteSource = async function (id) {
 };
 
 function renderVideos() {
+    renderVideoSortHeaders();
     // 排序与分页由服务端负责，页面内保持接口返回的顺序
     document.getElementById('video-count').textContent = videoPage.total;
     const tbody = document.getElementById('video-list');
