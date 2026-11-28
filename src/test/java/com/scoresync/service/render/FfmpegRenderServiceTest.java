@@ -23,6 +23,8 @@ class FfmpegRenderServiceTest {
     void mapsOutOfMemoryExitCodeToChineseMessage() {
         assertThat(FfmpegRenderService.describeExitCode(-12))
                 .isEqualTo("FFmpeg 内存或系统资源不足（退出码 -12）");
+        assertThat(FfmpegRenderService.describeExitCode(137))
+                .isEqualTo("FFmpeg 被系统强制终止，通常是内存不足（退出码 137）");
         assertThat(FfmpegRenderService.describeExitCode(1)).contains("退出码 1");
     }
 

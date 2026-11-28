@@ -5,6 +5,8 @@ import com.scoresync.domain.RenderPlan;
 import com.scoresync.domain.VideoProbeResult;
 import org.springframework.stereotype.Component;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -14,9 +16,18 @@ import java.util.List;
 /**
  * FFmpeg命令工厂
  * 根据渲染计划生成FFmpeg命令行参数和滤镜脚本
+ * <p>
+ * 比分牌图片通过 concat 解复用器合成单路时间轴输入，再用一层 overlay 叠加。
+ * 早期实现为每个分段单独提供一个 {@code -loop 1} 图片输入并串联多层 overlay，
+ * 分段多时（几十个得分事件）会同时打开同样数量的输入与滤镜实例，
+ * 内存随分段数线性增长，在 8GB 机器上会被系统以 SIGKILL（退出码 137）终止。
+ * 单路时间轴只保留一路图片解码与一层 overlay，内存占用与分段数无关。
  */
 @Component
 public class FfmpegCommandFactory {
+
+    private static final String TIMELINE_FILE = "scoreboard-timeline.txt";
+    private static final String BLANK_PNG = "scoreboard-blank.png";
 
     private final AppProperties appProperties;
 
@@ -43,9 +54,13 @@ public class FfmpegCommandFactory {
 
         List<RenderPlan.Segment> segments = plan.segments();
         Path filterScript = workDir.resolve("overlay-filter.txt");
+        Path timelineFile = workDir.resolve(TIMELINE_FILE);
         Path temporaryOutput = workDir.resolve("output.mp4");
 
-        writeFilterScript(filterScript, segments, overlayX, overlayY);
+        if (!segments.isEmpty()) {
+            writeTimeline(timelineFile, workDir.resolve(BLANK_PNG), segments, probe.durationMs());
+        }
+        writeFilterScript(filterScript, !segments.isEmpty(), overlayX, overlayY);
 
         List<String> args = new ArrayList<>();
         args.add(appProperties.getRender().getFfmpegPath());
@@ -54,14 +69,13 @@ public class FfmpegCommandFactory {
         args.add("-i");
         args.add(plan.video().absolutePath());
 
-        String frameRate = probe.frameRate();
-        for (RenderPlan.Segment segment : segments) {
-            args.add("-loop");
-            args.add("1");
-            args.add("-framerate");
-            args.add(frameRate);
+        if (!segments.isEmpty()) {
+            args.add("-f");
+            args.add("concat");
+            args.add("-safe");
+            args.add("0");
             args.add("-i");
-            args.add(segment.pngPath().toString());
+            args.add(timelineFile.toString());
         }
 
         args.add("-filter_complex_script");
@@ -107,59 +121,114 @@ public class FfmpegCommandFactory {
 
     /**
      * 生成FFmpeg滤镜脚本
-     * 使用overlay滤镜在指定时间段切换不同的计分板图片
-     * 没有任何分段时不叠加比分牌，但仍要输出 [scoreboard] 标签保持输出映射不变
+     * 单路比分牌时间轴与主视频做一次 overlay；没有分段时不叠加比分牌，
+     * 但仍输出 [scoreboard] 标签保持输出映射不变
      */
-    private void writeFilterScript(Path filterScript, List<RenderPlan.Segment> segments,
+    private void writeFilterScript(Path filterScript, boolean hasSegments,
                                    int overlayX, int overlayY) {
-        StringBuilder sb = new StringBuilder();
-        int count = segments.size();
-        if (count == 0) {
-            sb.append("[0:v]null[scoreboard]");
-            sb.append("\n");
-            writeFilterScriptFile(filterScript, sb.toString());
-            return;
+        String content;
+        if (hasSegments) {
+            content = "[0:v][1:v]overlay=x=" + overlayX + ":y=" + overlayY + "[scoreboard]\n";
+        } else {
+            content = "[0:v]null[scoreboard]\n";
         }
-        for (int i = 0; i < count; i++) {
-            if (i > 0) {
-                sb.append(";\n");
-            }
-            String previousLabel = i == 0 ? "0:v" : "v" + i;
-            int pngInput = i + 1;
-            RenderPlan.Segment segment = segments.get(i);
-
-            String startSeconds = seconds(segment.startTimeMs());
-            String nextLabel = (i == count - 1) ? "scoreboard" : "v" + (i + 1);
-
-            String enable;
-            if (i == count - 1) {
-                enable = "gte(t," + startSeconds + ")";
-            } else {
-                String endSeconds = seconds(segment.endTimeMs());
-                enable = "gte(t," + startSeconds + ")*lt(t," + endSeconds + ")";
-            }
-
-            sb.append("[").append(previousLabel).append("][")
-                    .append(pngInput).append(":v]overlay=x=")
-                    .append(overlayX).append(":y=").append(overlayY)
-                    .append(":enable='").append(enable).append("'")
-                    .append("[").append(nextLabel).append("]");
-        }
-        sb.append("\n");
-
-        writeFilterScriptFile(filterScript, sb.toString());
+        writeTextFile(filterScript, content);
     }
 
-    private void writeFilterScriptFile(Path filterScript, String content) {
+    /**
+     * 生成比分牌时间轴（concat 解复用器格式）
+     * <p>
+     * 每一段图片的 duration 等于该分段时长，分段之间的空隙以及首个得分前的区间
+     * 用一张与首段同尺寸的全透明图片填充，因此时间轴从 0 开始且与主视频时间轴对齐，
+     * overlay 不需要 enable 表达式即可在正确时刻切换比分牌。
+     *
+     * @param timelineFile concat 列表文件
+     * @param blankPng     全透明占位图片
+     * @param segments     按时间升序的分段列表
+     * @param durationMs   视频总时长
+     */
+    private void writeTimeline(Path timelineFile, Path blankPng,
+                               List<RenderPlan.Segment> segments, long durationMs) {
+        writeBlankPng(blankPng, segments.get(0).pngPath());
+
+        StringBuilder sb = new StringBuilder();
+        long cursor = 0L;
+        Path lastFile = blankPng;
+        for (RenderPlan.Segment segment : segments) {
+            long start = Math.max(cursor, segment.startTimeMs());
+            if (start > cursor) {
+                appendEntry(sb, blankPng, start - cursor);
+                lastFile = blankPng;
+            }
+            long end = Math.max(start, segment.endTimeMs());
+            if (end > start) {
+                appendEntry(sb, segment.pngPath(), end - start);
+                lastFile = segment.pngPath();
+            }
+            cursor = end;
+        }
+        if (durationMs > cursor) {
+            appendEntry(sb, blankPng, durationMs - cursor);
+            lastFile = blankPng;
+        }
+        // concat 解复用器要求最后一个文件再列一次，前一条 duration 才会生效
+        appendFile(sb, lastFile);
+
+        writeTextFile(timelineFile, sb.toString());
+    }
+
+    /**
+     * 生成与首段图片同尺寸的全透明 PNG。
+     * 尺寸一致可避免 overlay 在首次切换时重建滤镜图，否则开头几帧会被丢弃。
+     */
+    private void writeBlankPng(Path blankPng, Path firstSegmentPng) {
         try {
-            Files.createDirectories(filterScript.getParent());
-            Files.writeString(filterScript, content);
+            BufferedImage source = ImageIO.read(firstSegmentPng.toFile());
+            if (source == null) {
+                throw new IllegalStateException("无法读取分段图片: " + firstSegmentPng);
+            }
+            BufferedImage blank = new BufferedImage(
+                    source.getWidth(), source.getHeight(), BufferedImage.TYPE_INT_ARGB);
+            Files.createDirectories(blankPng.getParent());
+            if (!ImageIO.write(blank, "png", blankPng.toFile())) {
+                throw new IllegalStateException("无法写入空白分段图片: " + blankPng);
+            }
         } catch (IOException e) {
-            throw new IllegalStateException("无法写入滤镜脚本: " + filterScript, e);
+            throw new IllegalStateException("无法生成空白分段图片: " + blankPng, e);
+        }
+    }
+
+    private void appendEntry(StringBuilder sb, Path file, long durationMs) {
+        appendFile(sb, file);
+        sb.append("duration ").append(timelineSeconds(durationMs)).append('\n');
+    }
+
+    private void appendFile(StringBuilder sb, Path file) {
+        sb.append("file '").append(concatPath(file)).append("'\n");
+    }
+
+    /**
+     * concat 列表中的路径使用正斜杠，单引号按 ffmpeg 的转义规则写成 '\''
+     */
+    private String concatPath(Path file) {
+        String normalized = file.toAbsolutePath().toString().replace('\\', '/');
+        return normalized.replace("'", "'\\''");
+    }
+
+    private void writeTextFile(Path file, String content) {
+        try {
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, content);
+        } catch (IOException e) {
+            throw new IllegalStateException("无法写入渲染文件: " + file, e);
         }
     }
 
     private String seconds(long ms) {
         return String.format("%.3f", ms / 1000.0);
+    }
+
+    private String timelineSeconds(long ms) {
+        return String.format("%.6f", ms / 1000.0);
     }
 }

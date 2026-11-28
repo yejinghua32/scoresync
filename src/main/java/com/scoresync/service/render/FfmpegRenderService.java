@@ -136,6 +136,9 @@ public class FfmpegRenderService {
         if (exitCode == -12) {
             return "FFmpeg 内存或系统资源不足（退出码 -12）";
         }
+        if (exitCode == 137 || exitCode == 9) {
+            return "FFmpeg 被系统强制终止，通常是内存不足（退出码 137）";
+        }
         return "FFmpeg 导出失败（退出码 " + exitCode + "）";
     }
 

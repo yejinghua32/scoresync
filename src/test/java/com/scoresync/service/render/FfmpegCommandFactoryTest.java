@@ -5,6 +5,8 @@ import com.scoresync.domain.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -79,41 +81,63 @@ class FfmpegCommandFactoryTest {
     }
 
     @Test
-    void addsLoopInputForEachSegmentPng() throws Exception {
+    void usesSingleConcatTimelineInsteadOfOneInputPerSegment() throws Exception {
         RenderPlan plan = planWithSegments();
         Path workDir = Files.createDirectories(tempDir.resolve("cmd2"));
 
         FfmpegCommand command = factory.create(plan, workDir);
 
         List<String> args = command.arguments();
-        long loopCount = args.stream().filter("-loop"::equals).count();
-        assertThat(loopCount).isEqualTo(plan.segments().size());
-        assertThat(args).contains("-framerate", "30000/1001");
+        assertThat(args.stream().filter("-loop"::equals)).isEmpty();
+        assertThat(args).contains("-f", "concat", "-safe", "0");
+        assertThat(args.stream().filter("-i"::equals).count()).isEqualTo(2);
+
+        String timeline = Files.readString(workDir.resolve("scoreboard-timeline.txt"));
+        assertThat(timeline).contains("scoreboard-blank.png");
+        assertThat(timeline).contains("segment-0000.png", "segment-0001.png");
+        assertThat(timeline).contains("duration 1.000000", "duration 3.000000");
     }
 
     @Test
-    void filterScriptUsesLtForAllButLastSegment() throws Exception {
+    void filterScriptOverlaysTimelineWithoutEnableExpression() throws Exception {
         RenderPlan plan = planWithSegments();
         Path workDir = Files.createDirectories(tempDir.resolve("cmd3"));
 
         FfmpegCommand command = factory.create(plan, workDir);
         String filterContent = Files.readString(command.filterScript());
 
-        assertThat(filterContent).contains("enable='gte(t,1.000)*lt(t,2.000)'");
-        assertThat(filterContent).contains("enable='gte(t,2.000)'");
+        assertThat(filterContent).isEqualTo("[0:v][1:v]overlay=x=48:y=924[scoreboard]\n");
+        assertThat(filterContent).doesNotContain("enable=");
         assertThat(filterContent).contains("[scoreboard]");
     }
 
     @Test
-    void filterScriptHasNoOverlayBeforeFirstScore() throws Exception {
+    void timelineStartsWithTransparentPlaceholderBeforeFirstScore() throws Exception {
         RenderPlan plan = planWithSegments();
         Path workDir = Files.createDirectories(tempDir.resolve("cmd_leading"));
 
         FfmpegCommand command = factory.create(plan, workDir);
-        String filterContent = Files.readString(command.filterScript());
+        String timeline = Files.readString(workDir.resolve("scoreboard-timeline.txt"));
 
         assertThat(plan.segments()).extracting(RenderPlan.Segment::startTimeMs).containsExactly(1_000L, 2_000L);
-        assertThat(filterContent).doesNotContain("gte(t,0.000)");
+        assertThat(timeline).startsWith("file '");
+        assertThat(timeline.split("\n")[0]).endsWith("scoreboard-blank.png'");
+        assertThat(timeline.split("\n")[1]).isEqualTo("duration 1.000000");
+        assertThat(timeline.indexOf("scoreboard-blank.png"))
+                .isLessThan(timeline.indexOf("segment-0000.png"));
+    }
+
+    @Test
+    void blankPngMatchesFirstSegmentSize() throws Exception {
+        RenderPlan plan = planWithSegments();
+        Path workDir = Files.createDirectories(tempDir.resolve("cmd_blank"));
+
+        factory.create(plan, workDir);
+
+        BufferedImage blank = ImageIO.read(workDir.resolve("scoreboard-blank.png").toFile());
+        BufferedImage first = ImageIO.read(plan.segments().get(0).pngPath().toFile());
+        assertThat(blank.getWidth()).isEqualTo(first.getWidth());
+        assertThat(blank.getHeight()).isEqualTo(first.getHeight());
     }
 
     @Test
@@ -129,6 +153,9 @@ class FfmpegCommandFactoryTest {
         assertThat(filterContent).contains("[0:v]null[scoreboard]");
         assertThat(filterContent).doesNotContain("overlay");
         assertThat(args.stream().filter("-loop"::equals).count()).isZero();
+        assertThat(args).doesNotContain("-f", "concat");
+        assertThat(args.stream().filter("-i"::equals).count()).isEqualTo(1);
+        assertThat(workDir.resolve("scoreboard-timeline.txt")).doesNotExist();
         assertThat(args).contains("-map", "[scoreboard]", "-map", "0:a?", "-c:v", "libx264", "-t", "5.000");
     }
 

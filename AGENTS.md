@@ -45,6 +45,7 @@
 
 - 外部二进制，**启动时不强制要求**。若不在 `PATH` 中，可设置 `$env:SCORESYNC_FFMPEG_PATH` / `$env:SCORESYNC_FFPROBE_PATH`（PowerShell）。
 - 默认值：`crf 18`、`preset medium`、音频 `192k`。输出分辨率/帧率通过 `ffprobe` 与源视频对齐。
+- **记分导出的比分牌只允许单路输入 + 单层 overlay**：`FfmpegCommandFactory` 把各分段 PNG 写成 concat 时间轴（`scoreboard-timeline.txt`，空隙用同尺寸透明图填充），再与主视频做一次 overlay。不要改回“每个分段一个 `-loop 1` 图片输入 + 多层 overlay”——那样内存随分段数线性增长，几十个得分事件就会把 FFmpeg 撑到被系统 SIGKILL（退出码 137）。
 - 输出目录：`${SCORESYNC_DATA_DIR}/exports`；工作目录：`${SCORESYNC_DATA_DIR}/render-work`。被取消/失败的任务会删除其工作目录。
 
 ## 数据目录
