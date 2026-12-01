@@ -45,6 +45,7 @@
 
 - 外部二进制，**启动时不强制要求**。若不在 `PATH` 中，可设置 `$env:SCORESYNC_FFMPEG_PATH` / `$env:SCORESYNC_FFPROBE_PATH`（PowerShell）。
 - 默认值：`crf 18`、`preset medium`、音频 `192k`。输出分辨率/帧率通过 `ffprobe` 与源视频对齐。
+- **比分牌从首个真实得分前 1 秒开始显示**（`RenderPlanService.FIRST_SCORE_LEAD_MS`，不早于视频开头），引导秒内显示 0:0；没有任何得分事件时全程不叠加比分牌。改动时同步 `RenderPlanServiceTest` 与 `FfmpegCommandFactoryTest` 中的时间轴期望。
 - **记分导出的比分牌只允许单路输入 + 单层 overlay**：`FfmpegCommandFactory` 把各分段 PNG 写成 concat 时间轴（`scoreboard-timeline.txt`，空隙用同尺寸透明图填充），再与主视频做一次 overlay。不要改回“每个分段一个 `-loop 1` 图片输入 + 多层 overlay”——那样内存随分段数线性增长，几十个得分事件就会把 FFmpeg 撑到被系统 SIGKILL（退出码 137）。
 - **记分时间轴要求两条不变量**：① `RenderPlanService` 会把所有分段 PNG 补到同一画布宽度（可见局数变化会导致 460/522/584 等不同宽度，宽度变化会让 overlay 重建滤镜图并丢帧）；② 叠加前必须用 `fps=<源帧率>:start_time=0` 把 concat 时间轴补成恒定帧率（图片帧只有 image2 默认 1/25 秒时长，不补齐会出现整段没有比分牌）。改动这两处前先确认导出视频全程都有比分牌。
 - 输出目录：`${SCORESYNC_DATA_DIR}/exports`；工作目录：`${SCORESYNC_DATA_DIR}/render-work`。被取消/失败的任务会删除其工作目录。

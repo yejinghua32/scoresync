@@ -93,8 +93,11 @@ class FfmpegCommandFactoryTest {
         assertThat(args.stream().filter("-i"::equals).count()).isEqualTo(2);
 
         String timeline = Files.readString(workDir.resolve("scoreboard-timeline.txt"));
-        assertThat(timeline).contains("scoreboard-blank.png");
-        assertThat(timeline).contains("segment-0000.png", "segment-0001.png");
+        // 首个得分在 1000ms，比分牌提前 1 秒即从视频开头开始显示，时间轴没有前置透明段
+        assertThat(timeline).doesNotContain("scoreboard-blank.png");
+        assertThat(timeline).startsWith("file '");
+        assertThat(timeline.split("\n")[0]).endsWith("segment-0000.png'");
+        assertThat(timeline).contains("segment-0000.png", "segment-0001.png", "segment-0002.png");
         assertThat(timeline).contains("duration 1.000000", "duration 3.000000");
     }
 
@@ -114,13 +117,21 @@ class FfmpegCommandFactoryTest {
 
     @Test
     void timelineStartsWithTransparentPlaceholderBeforeFirstScore() throws Exception {
-        RenderPlan plan = planWithSegments();
+        Path planDir = Files.createDirectories(tempDir.resolve("plan_leading"));
+        VideoProbeResult probe = new VideoProbeResult(1920, 1080, 5_000, "30000/1001", true);
+        RenderPlan plan = planService.create(project(), video(), List.of(
+                new ScoreboardCue(0, 0, 1, 0, 0, 0, 0, false),
+                new ScoreboardCue(2_000, 1, 1, 1, 0, 0, 0, false),
+                new ScoreboardCue(3_000, 2, 1, 1, 1, 0, 0, false)
+        ), probe, planDir);
         Path workDir = Files.createDirectories(tempDir.resolve("cmd_leading"));
 
         FfmpegCommand command = factory.create(plan, workDir);
         String timeline = Files.readString(workDir.resolve("scoreboard-timeline.txt"));
 
-        assertThat(plan.segments()).extracting(RenderPlan.Segment::startTimeMs).containsExactly(1_000L, 2_000L);
+        // 首个得分在 2000ms，比分牌提前 1 秒即从 1000ms 开始显示
+        assertThat(plan.segments()).extracting(RenderPlan.Segment::startTimeMs)
+                .containsExactly(1_000L, 2_000L, 3_000L);
         assertThat(timeline).startsWith("file '");
         assertThat(timeline.split("\n")[0]).endsWith("scoreboard-blank.png'");
         assertThat(timeline.split("\n")[1]).isEqualTo("duration 1.000000");

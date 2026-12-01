@@ -22,6 +22,12 @@ import java.util.stream.Collectors;
 @Service
 public class RenderPlanService {
 
+    /**
+     * 比分牌在首个真实得分前提前显示的时长。
+     * 提前一个短时间显示当前比分（0:0），避免得分瞬间比分牌才凭空出现。
+     */
+    private static final long FIRST_SCORE_LEAD_MS = 1_000L;
+
     private final Map<ScoreboardTemplate, ScoreboardTemplateRenderer> renderers;
     private final ScoreboardSnapshotService snapshotService;
 
@@ -56,14 +62,14 @@ public class RenderPlanService {
             throw new IllegalStateException("不支持的模板: " + project.scoreboardTemplate());
         }
 
-        // 比分牌只从首个真实得分时刻开始显示；没有得分事件时全程不叠加比分牌
+        // 比分牌从首个真实得分前 1 秒开始显示；没有得分事件时全程不叠加比分牌
         Long firstScoreTimeMs = firstScoreTimeMs(cues);
         if (firstScoreTimeMs == null || firstScoreTimeMs >= probe.durationMs()) {
             return new RenderPlan(project, video, project.scoreboardTemplate(), List.of(), probe, workDir);
         }
 
         List<RenderPlan.Segment> segments = new ArrayList<>();
-        long cursor = firstScoreTimeMs;
+        long cursor = Math.max(0, firstScoreTimeMs - FIRST_SCORE_LEAD_MS);
         int index = 0;
         for (long boundary : boundaries(cues, probe.durationMs(), cursor)) {
             if (boundary == cursor) {

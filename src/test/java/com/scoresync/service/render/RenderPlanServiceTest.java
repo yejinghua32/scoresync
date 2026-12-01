@@ -37,14 +37,27 @@ class RenderPlanServiceTest {
     }
 
     @Test
-    void startsSegmentsAtFirstScoreTime() {
+    void startsSegmentsOneSecondBeforeFirstScore() {
         RenderPlan plan = service.create(project(), video(), List.of(
                 new ScoreboardCue(0, 0, 1, 0, 0, 0, 0, false),
-                new ScoreboardCue(1_000, 1, 1, 1, 0, 0, 0, false)
+                new ScoreboardCue(3_000, 1, 1, 1, 0, 0, 0, false)
         ), probe(), tempDir);
 
         assertThat(plan.segments()).extracting(RenderPlan.Segment::startTimeMs,
-                RenderPlan.Segment::endTimeMs).containsExactly(tuple(1_000L, 5_000L));
+                RenderPlan.Segment::endTimeMs).containsExactly(
+                tuple(2_000L, 3_000L), tuple(3_000L, 5_000L));
+    }
+
+    @Test
+    void clampsLeadInToVideoStartWhenFirstScoreIsEarly() {
+        RenderPlan plan = service.create(project(), video(), List.of(
+                new ScoreboardCue(0, 0, 1, 0, 0, 0, 0, false),
+                new ScoreboardCue(800, 1, 1, 1, 0, 0, 0, false)
+        ), probe(), tempDir);
+
+        assertThat(plan.segments()).extracting(RenderPlan.Segment::startTimeMs,
+                RenderPlan.Segment::endTimeMs).containsExactly(
+                tuple(0L, 800L), tuple(800L, 5_000L));
     }
 
     @Test
@@ -115,7 +128,7 @@ class RenderPlanServiceTest {
         int oneSetWidth = RenderDimensions.barWidth(probe().width(), 1);
         int twoSetWidth = RenderDimensions.barWidth(probe().width(), 2);
         assertThat(oneSetWidth).isNotEqualTo(twoSetWidth);
-        assertThat(plan.segments()).hasSize(2);
+        assertThat(plan.segments()).hasSize(3);
 
         // 可见局数从 1 增到 2 时图片本来会变宽；统一画布后所有分段宽度一致
         for (RenderPlan.Segment segment : plan.segments()) {
@@ -181,9 +194,13 @@ class RenderPlanServiceTest {
                 scored(3_000, 3, 2, 1, PlayerSide.A)
         ), probe(), tempDir);
 
-        int[] sideA = highlightRows(plan.segments().get(0).pngPath());
-        int[] sideB = highlightRows(plan.segments().get(1).pngPath());
-        int[] sideAAgain = highlightRows(plan.segments().get(2).pngPath());
+        // 首段是首个得分前 1 秒的提前显示，尚无人得分，没有高亮
+        assertThat(plan.segments()).extracting(RenderPlan.Segment::startTimeMs).containsExactly(0L, 1_000L, 2_000L, 3_000L);
+        assertThat(highlightRows(plan.segments().get(0).pngPath())).isNull();
+
+        int[] sideA = highlightRows(plan.segments().get(1).pngPath());
+        int[] sideB = highlightRows(plan.segments().get(2).pngPath());
+        int[] sideAAgain = highlightRows(plan.segments().get(3).pngPath());
 
         assertThat(sideA).isNotNull();
         assertThat(sideB).isNotNull();
@@ -203,10 +220,11 @@ class RenderPlanServiceTest {
                 scored(4_000, 2, 1, 1, PlayerSide.B)
         ), probe(), tempDir);
 
-        // 分段边界落在得分时刻，高亮覆盖整段直到下一次比分变化
+        // 分段边界落在得分时刻，高亮覆盖整段直到下一次比分变化；
+        // 首段（0–1000ms）是首个得分前的提前显示，保持 0:0
         assertThat(plan.segments()).extracting(RenderPlan.Segment::startTimeMs,
                 RenderPlan.Segment::endTimeMs).containsExactly(
-                tuple(1_000L, 4_000L), tuple(4_000L, 5_000L));
+                tuple(0L, 1_000L), tuple(1_000L, 4_000L), tuple(4_000L, 5_000L));
     }
 
     @Test
@@ -219,6 +237,6 @@ class RenderPlanServiceTest {
 
         assertThat(plan.segments()).extracting(RenderPlan.Segment::startTimeMs,
                 RenderPlan.Segment::endTimeMs).containsExactly(
-                tuple(1_000L, 2_000L), tuple(2_000L, 5_000L));
+                tuple(0L, 1_000L), tuple(1_000L, 2_000L), tuple(2_000L, 5_000L));
     }
 }
